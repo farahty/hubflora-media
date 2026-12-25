@@ -133,26 +133,27 @@ func main() {
 		// Upload
 		uploadLimiter := middleware.NewRateLimiter(30, time.Minute)
 		r.With(uploadLimiter.Middleware).Post("/upload", handler.Upload(cfg, s3Client, proc, asynqClient, mediaRepo, variantRepo))
-		r.Post("/upload/presigned", handler.PresignedUpload(cfg, s3Client))
+		// Service key only (middleware.RequireAPIKey): these take a bucket and an object key from the request.
+		r.With(middleware.RequireAPIKey).Post("/upload/presigned", handler.PresignedUpload(cfg, s3Client))
 
 		// Crop (replaces original + optionally regenerates variants)
 		r.Post("/crop", handler.Crop(cfg, s3Client, proc, asynqClient, mediaRepo, variantRepo))
 
 		// Variant regeneration
-		r.Post("/variants", handler.VariantRegenerate(cfg, asynqClient))
-		r.Get("/variants/info", handler.VariantsInfo(cfg, s3Client))
+		r.With(middleware.RequireAPIKey).Post("/variants", handler.VariantRegenerate(cfg, asynqClient))
+		r.With(middleware.RequireAPIKey).Get("/variants/info", handler.VariantsInfo(cfg, s3Client))
 
 		// Delete
-		r.Delete("/", handler.Delete(cfg, s3Client, mediaRepo, variantRepo))
+		r.With(middleware.RequireAPIKey).Delete("/", handler.Delete(cfg, s3Client, mediaRepo, variantRepo))
 
 		// Presign download
-		r.Get("/presign", handler.Presign(cfg, s3Client))
+		r.With(middleware.RequireAPIKey).Get("/presign", handler.Presign(cfg, s3Client))
 
 		// Download file
-		r.Get("/download/{bucket}/*", handler.Download(cfg, s3Client))
+		r.With(middleware.RequireAPIKey).Get("/download/{bucket}/*", handler.Download(cfg, s3Client))
 
 		// Variant redirect
-		r.Get("/variant/{bucket}/{variantName}/*", handler.VariantRedirect(cfg, s3Client))
+		r.With(middleware.RequireAPIKey).Get("/variant/{bucket}/{variantName}/*", handler.VariantRedirect(cfg, s3Client))
 
 		// Job status (async task polling)
 		r.Get("/job/{jobId}", handler.JobStatus(asynqInspector))

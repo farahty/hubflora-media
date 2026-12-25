@@ -247,6 +247,28 @@ func (r *MediaRepository) GetByObjectKey(ctx context.Context, objectKey string, 
 	return scanMediaFile(row)
 }
 
+// GetByObjectKeyForUser finds the file stored under objectKey when userID may change it: a member of the
+// file's workspace, a platform admin, or — for a file not yet given a workspace — the person who uploaded it.
+// pgx.ErrNoRows when there is no such file or the user may not touch it (the two look the same on purpose).
+func (r *MediaRepository) GetByObjectKeyForUser(ctx context.Context, objectKey string, userID string) (*model.MediaFileRecord, error) {
+	row := r.pool.QueryRow(ctx, `
+		SELECT id, filename, original_filename, mime_type, file_size,
+			width, height, duration, bucket_name, object_key, url,
+			thumbnail_url, alt, caption, description, metadata,
+			is_private, organization_id, uploaded_by, created_at, updated_at
+		FROM media_files f
+		WHERE f.object_key = $1
+			AND (
+				(COALESCE(f.organization_id, '') <> '' AND EXISTS (
+					SELECT 1 FROM member m WHERE m.user_id = $2 AND m.organization_id = f.organization_id))
+				OR EXISTS (SELECT 1 FROM "user" u WHERE u.id = $2 AND u.role = 'admin')
+				OR (COALESCE(f.organization_id, '') = '' AND f.uploaded_by = $2)
+			)
+		ORDER BY f.created_at DESC
+		LIMIT 1`, objectKey, userID)
+	return scanMediaFile(row)
+}
+
 // scanMediaFile scans a single row into a MediaFileRecord.
 func scanMediaFile(row pgx.Row) (*model.MediaFileRecord, error) {
 	var f model.MediaFileRecord
