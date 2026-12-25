@@ -68,7 +68,8 @@ func (s *S3Client) EnsureBucket(ctx context.Context) error {
 // Upload stores a file in S3.
 func (s *S3Client) Upload(ctx context.Context, bucket, objectKey string, reader io.Reader, size int64, contentType string) error {
 	opts := minio.PutObjectOptions{
-		ContentType: contentType,
+		ContentType:        contentType,
+		ContentDisposition: ContentDispositionFor(contentType),
 	}
 	_, err := s.client.PutObject(ctx, bucket, objectKey, reader, size, opts)
 	if err != nil {

@@ -57,7 +57,29 @@ func Crop(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor, 
 		}
 
 		// Check if file type supports cropping via DB record
-		record, _ := mediaRepo.GetByObjectKey(r.Context(), req.ObjectKey, authCtx.OrganizationID)
+		// The workspace whose row this crop updates: the caller's own for the service key. A user's JWT may crop
+		// only a file of a workspace they belong to (GetByObjectKeyForUser), and the bucket is the file's own —
+		// never one named in the request — so a JWT cannot read or overwrite another workspace's files.
+		recordOrg := authCtx.OrganizationID
+		var record *model.MediaFileRecord
+		if middleware.IsServiceCall(r) {
+			record, _ = mediaRepo.GetByObjectKey(r.Context(), req.ObjectKey, recordOrg)
+		} else {
+			owned, err := mediaRepo.GetByObjectKeyForUser(r.Context(), req.ObjectKey, authCtx.UserID)
+			if err != nil || owned == nil {
+				writeJSON(w, http.StatusNotFound, model.ErrorResponse{Error: "media file not found"})
+				return
+			}
+			record = owned
+			recordOrg = ""
+			if owned.OrganizationID != nil {
+				recordOrg = *owned.OrganizationID
+			}
+			bucket = owned.BucketName
+			if bucket == "" {
+				bucket = cfg.MinioDefaultBucket
+			}
+		}
 		if record != nil {
 			if processing.IsSvgMimeType(record.MimeType) {
 				writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "crop is not supported for SVG files"})
@@ -118,10 +140,10 @@ func Crop(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor, 
 		}
 
 		// Update DB record if it exists
-		record, dbErr := mediaRepo.GetByObjectKey(r.Context(), req.ObjectKey, authCtx.OrganizationID)
+		record, dbErr := mediaRepo.GetByObjectKey(r.Context(), req.ObjectKey, recordOrg)
 		if dbErr == nil && record != nil {
 			fileSize := int64(len(result.Data))
-			mediaRepo.Update(r.Context(), record.ID, authCtx.OrganizationID, repository.UpdateFields{
+			mediaRepo.Update(r.Context(), record.ID, recordOrg, repository.UpdateFields{
 				Width:    &imgW,
 				Height:   &imgH,
 				FileSize: &fileSize,
@@ -167,7 +189,7 @@ func Crop(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor, 
 						thumbURL := v.URL
 						mediaFile.ThumbnailURL = &thumbURL
 						if record != nil {
-							mediaRepo.Update(r.Context(), record.ID, authCtx.OrganizationID,
+							mediaRepo.Update(r.Context(), record.ID, recordOrg,
 								repository.UpdateFields{ThumbnailURL: &thumbURL})
 						}
 						break
