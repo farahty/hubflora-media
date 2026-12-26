@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/h2non/bimg"
@@ -14,6 +15,33 @@ func NewProcessor() *Processor {
 	return &Processor{}
 }
 
+// MaxPixels is the largest picture that is decoded (width × height). A 100-megapixel photo is larger than any camera's
+// in daily use; decoding one already takes about 400 MB.
+const MaxPixels = 100_000_000
+
+// maxOutputSide is the longest side a crop may be scaled to.
+const maxOutputSide = 8192
+
+// ErrTooManyPixels is answered for a picture larger than MaxPixels.
+var ErrTooManyPixels = errors.New("image dimensions are too large")
+
+// CheckPixels reads the picture's size from its header and refuses one larger than MaxPixels. A picture whose size
+// cannot be read is left to the caller: nothing decodes it.
+func (p *Processor) CheckPixels(input []byte) error {
+	size, err := bimg.NewImage(input).Size()
+	if err != nil {
+		return nil
+	}
+	return checkPixels(size.Width, size.Height)
+}
+
+func checkPixels(width, height int) error {
+	if int64(width)*int64(height) > MaxPixels {
+		return ErrTooManyPixels
+	}
+	return nil
+}
+
 // ProcessResult holds the output of an image operation.
 type ProcessResult struct {
 	Data     []byte
@@ -25,6 +53,9 @@ type ProcessResult struct {
 
 // ProcessImage resizes and converts an image according to a variant definition.
 func (p *Processor) ProcessImage(input []byte, variant ImageVariant) (*ProcessResult, error) {
+	if err := p.CheckPixels(input); err != nil {
+		return nil, err
+	}
 	img := bimg.NewImage(input)
 
 	bimgType := toBimgType(variant.Format)
@@ -83,6 +114,9 @@ type CropOptions struct {
 
 // CropImage crops the input image with optional rotation, scaling, and format.
 func (p *Processor) CropImage(input []byte, opts CropOptions) (*ProcessResult, error) {
+	if err := p.CheckPixels(input); err != nil {
+		return nil, err
+	}
 	img := bimg.NewImage(input)
 
 	// Determine output format
@@ -120,8 +154,10 @@ func (p *Processor) CropImage(input []byte, opts CropOptions) (*ProcessResult, e
 
 	// Apply scaling if needed
 	if opts.Scale > 0 && opts.Scale != 1.0 {
-		scaledWidth := int(float64(opts.Width) * opts.Scale)
-		scaledHeight := int(float64(opts.Height) * opts.Scale)
+		scaledWidth, scaledHeight, err := scaledSize(opts.Width, opts.Height, opts.Scale)
+		if err != nil {
+			return nil, err
+		}
 		output, err = bimg.NewImage(output).Process(bimg.Options{
 			Width:   scaledWidth,
 			Height:  scaledHeight,
@@ -145,6 +181,15 @@ func (p *Processor) CropImage(input []byte, opts CropOptions) (*ProcessResult, e
 		MimeType: outFormat.MimeType(),
 		Format:   outFormat,
 	}, nil
+}
+
+// scaledSize is the size of a crop after scaling, refused when a side is longer than maxOutputSide.
+func scaledSize(width, height int, scale float64) (int, int, error) {
+	w, h := float64(width)*scale, float64(height)*scale
+	if !(w >= 1 && w <= maxOutputSide && h >= 1 && h <= maxOutputSide) {
+		return 0, 0, ErrTooManyPixels
+	}
+	return int(w), int(h), nil
 }
 
 // GetMetadata extracts image metadata (dimensions, format, etc.).

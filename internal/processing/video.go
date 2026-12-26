@@ -1,13 +1,22 @@
 package processing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"strconv"
+	"time"
 )
+
+// videoToolTimeout is how long ffprobe or ffmpeg may work on one file: they end with it, or with the request.
+const videoToolTimeout = 30 * time.Second
+
+// videoContainers are the only formats the tools may open: the containers of the video types we accept. A file that is
+// really a playlist (which can name other files or addresses) is refused.
+const videoContainers = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
 
 // VideoMetadata holds extracted video info.
 type VideoMetadata struct {
@@ -37,14 +46,18 @@ type ffprobeFormat struct {
 }
 
 // ExtractVideoMetadata uses ffprobe to extract video dimensions, duration, and codec.
-func ExtractVideoMetadata(data []byte) (*VideoMetadata, error) {
+func ExtractVideoMetadata(ctx context.Context, data []byte) (*VideoMetadata, error) {
 	tmp, err := writeTempFile(data)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(tmp)
 
-	out, err := exec.Command("ffprobe",
+	ctx, cancel := context.WithTimeout(ctx, videoToolTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffprobe",
+		"-protocol_whitelist", "file",
+		"-format_whitelist", videoContainers,
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_streams",
@@ -86,15 +99,19 @@ func ExtractVideoMetadata(data []byte) (*VideoMetadata, error) {
 
 // ExtractVideoThumbnail uses ffmpeg to extract a single frame as PNG bytes.
 // Seeks to 1 second for a representative frame, falls back to first frame.
-func ExtractVideoThumbnail(data []byte) ([]byte, error) {
+func ExtractVideoThumbnail(ctx context.Context, data []byte) ([]byte, error) {
 	tmp, err := writeTempFile(data)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(tmp)
 
+	ctx, cancel := context.WithTimeout(ctx, videoToolTimeout)
+	defer cancel()
 	// Try at 1 second first
-	out, err := exec.Command("ffmpeg",
+	out, err := exec.CommandContext(ctx, "ffmpeg",
+		"-protocol_whitelist", "file",
+		"-format_whitelist", videoContainers,
 		"-ss", "1",
 		"-i", tmp,
 		"-vframes", "1",
@@ -107,7 +124,9 @@ func ExtractVideoThumbnail(data []byte) ([]byte, error) {
 	}
 
 	// Fallback: first frame
-	out, err = exec.Command("ffmpeg",
+	out, err = exec.CommandContext(ctx, "ffmpeg",
+		"-protocol_whitelist", "file",
+		"-format_whitelist", videoContainers,
 		"-i", tmp,
 		"-vframes", "1",
 		"-f", "image2",

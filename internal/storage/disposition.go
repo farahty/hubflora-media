@@ -8,7 +8,8 @@ import "strings"
 // <img>, CSS backgrounds and favicons ignore Content-Disposition, so pages that show the SVG are unchanged.
 func ContentDispositionFor(contentType string) string {
 	switch strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0])) {
-	case "image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml":
+	case "image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml",
+		"text/plain", "text/csv", "application/json", "application/x-ndjson":
 		return "attachment"
 	}
 	return ""

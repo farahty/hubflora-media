@@ -146,7 +146,7 @@ func ProcessVariants(ctx context.Context, s3 *storage.S3Client, proc *processing
 
 // processVideoThumbnail extracts a frame from video data and generates a WebP thumbnail.
 func processVideoThumbnail(ctx context.Context, s3 *storage.S3Client, proc *processing.Processor, videoData []byte, bucket, folderPath string) []model.MediaVariant {
-	frameData, err := processing.ExtractVideoThumbnail(videoData)
+	frameData, err := processing.ExtractVideoThumbnail(ctx, videoData)
 	if err != nil {
 		slog.Warn("async video thumbnail extraction failed", "error", err)
 		return nil
