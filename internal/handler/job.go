@@ -7,6 +7,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"github.com/farahty/hubflora-media/internal/config"
+	"github.com/farahty/hubflora-media/internal/middleware"
 	"github.com/farahty/hubflora-media/internal/queue"
 	"github.com/farahty/hubflora-media/internal/storage"
 )
@@ -53,7 +54,11 @@ func JobStatus(inspector *asynq.Inspector) http.HandlerFunc {
 		}
 
 		if info.LastFailedAt.Unix() > 0 {
-			resp.FailedReason = info.LastErr
+			// The error's own words can name a stored file: only the app reads them.
+			resp.FailedReason = "processing failed"
+			if middleware.IsServiceCall(r) {
+				resp.FailedReason = info.LastErr
+			}
 		}
 
 		// Map asynq states to progress

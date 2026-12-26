@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -11,7 +12,7 @@ type visitor struct {
 	lastSeen time.Time
 }
 
-// RateLimiter is a simple in-memory per-IP rate limiter.
+// RateLimiter is a simple in-memory rate limiter, per signed-in person (per address for anything else).
 type RateLimiter struct {
 	mu       sync.Mutex
 	visitors map[string]*visitor
@@ -44,10 +45,27 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 	return rl
 }
 
+// limitKey is whom a request is counted for: the signed-in person, whose id the token proves. An address can be
+// chosen by the caller (RealIP reads headers) and carries a new port per connection.
+func limitKey(r *http.Request) string {
+	if ac := GetAuthContext(r.Context()); ac != nil && ac.AuthMethod == "jwt" && ac.UserID != "" {
+		return "user:" + ac.UserID
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
 // Middleware returns an HTTP middleware that enforces rate limits.
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := r.RemoteAddr
+		// The app's own calls carry many people's files from one address, and the app limits each of them itself.
+		if IsServiceCall(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ip := limitKey(r)
 
 		rl.mu.Lock()
 		v, exists := rl.visitors[ip]

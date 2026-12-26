@@ -136,8 +136,9 @@ func main() {
 		// Service key only (middleware.RequireAPIKey): these take a bucket and an object key from the request.
 		r.With(middleware.RequireAPIKey).Post("/upload/presigned", handler.PresignedUpload(cfg, s3Client))
 
-		// Crop (replaces original + optionally regenerates variants)
-		r.Post("/crop", handler.Crop(cfg, s3Client, proc, asynqClient, mediaRepo, variantRepo))
+		// Crop (replaces original + optionally regenerates variants). Service key only: it overwrites a stored file,
+		// and a token does not say whether the person may change files. The app crops in the browser and uploads a copy.
+		r.With(middleware.RequireAPIKey).Post("/crop", handler.Crop(cfg, s3Client, proc, asynqClient, mediaRepo, variantRepo))
 
 		// Variant regeneration
 		r.With(middleware.RequireAPIKey).Post("/variants", handler.VariantRegenerate(cfg, asynqClient))

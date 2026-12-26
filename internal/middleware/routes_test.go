@@ -7,9 +7,10 @@ import (
 	"testing"
 )
 
-// A signed-in person's token may upload, crop and ask about a job. Every other
-// route answers by bucket, key, id or workspace and takes the service key only.
-func TestOnlyUploadCropAndJobTakeAPersonsToken(t *testing.T) {
+// A signed-in person's token may upload and ask about a job. Every other route
+// answers by bucket, key, id or workspace, or changes a stored file, and takes
+// the service key only.
+func TestOnlyUploadAndJobTakeAPersonsToken(t *testing.T) {
 	src, err := os.ReadFile("../../cmd/server/main.go")
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +21,7 @@ func TestOnlyUploadCropAndJobTakeAPersonsToken(t *testing.T) {
 	if start < 0 || end < start {
 		t.Fatal("the media routes were not found in main.go")
 	}
-	open := map[string]bool{`Post("/upload"`: true, `Post("/crop"`: true, `Get("/job/{jobId}"`: true}
+	open := map[string]bool{`Post("/upload"`: true, `Get("/job/{jobId}"`: true}
 	route := regexp.MustCompile(`(Get|Post|Put|Patch|Delete)\("[^"]*"`)
 	inGuardedGroup := false
 	seen := 0

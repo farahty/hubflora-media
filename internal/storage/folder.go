@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -46,14 +48,18 @@ func GenerateFileFolderName(originalFilename string) string {
 	return name
 }
 
-// GenerateTimestampedFolderName creates a folder name with a timestamp suffix
-// to prevent collisions when the same filename is uploaded multiple times.
+// GenerateTimestampedFolderName creates a folder name with a timestamp, to
+// prevent collisions when the same filename is uploaded multiple times, and
+// 128 random bits, so that nobody can work out a file's address from its name
+// (an invoice's or a quote's name is known).
 //
-//	"profile-image.jpg" → "profile-image-1708967531234"
+//	"profile-image.jpg" → "profile-image-1708967531234-3f9c…"
 func GenerateTimestampedFolderName(originalFilename string) string {
 	base := GenerateFileFolderName(originalFilename)
 	ts := time.Now().UnixMilli()
-	return fmt.Sprintf("%s-%d", base, ts)
+	var random [16]byte
+	rand.Read(random[:]) // never fails (crypto/rand ends the program instead)
+	return fmt.Sprintf("%s-%d-%s", base, ts, hex.EncodeToString(random[:]))
 }
 
 // GenerateFileFolderPath builds the folder path with a timestamp for uniqueness:

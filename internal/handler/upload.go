@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,15 +23,46 @@ import (
 	"github.com/farahty/hubflora-media/internal/storage"
 )
 
+// multipartMemory is how much of a form is parsed in memory; the rest of an allowed file waits on disk.
+const multipartMemory = 8 << 20
+
+// uploadFolder answers the workspace folder a file is stored under, or a status and a reason to refuse.
+//
+// The service key names it (the app has checked the person). A person's token carries the one workspace it was made
+// for: the folder is always that one, whatever the form says, and a token without a workspace uploads nothing.
+func uploadFolder(authCtx *middleware.AuthContext, serviceCall bool, formSlug string) (slug string, status int, reason string) {
+	if !serviceCall {
+		if authCtx.OrganizationID == "" || authCtx.OrgSlug == "" {
+			return "", http.StatusForbidden, "no workspace"
+		}
+		return authCtx.OrgSlug, 0, ""
+	}
+	if formSlug == "" {
+		formSlug = authCtx.OrgSlug
+	}
+	if formSlug == "" {
+		return "", http.StatusBadRequest, "orgSlug is required"
+	}
+	return formSlug, 0, ""
+}
+
 // Upload handles POST /api/v1/media/upload.
 // Accepts multipart/form-data with a "file" field and optional form values.
 func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor, asynqClient *asynq.Client, mediaRepo *repository.MediaRepository, variantRepo *repository.VariantRepository) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Parse multipart form with max upload size
-		if err := r.ParseMultipartForm(cfg.MaxUploadSize); err != nil {
-			writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "file too large or invalid form data"})
+		// The size limit is on the body itself: ParseMultipartForm's argument only says how much of it stays in
+		// memory, the rest goes to disk whatever its size. The extra megabyte is for the form's other fields.
+		r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxUploadSize+1<<20)
+		if err := r.ParseMultipartForm(multipartMemory); err != nil {
+			status := http.StatusBadRequest
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeJSON(w, status, model.ErrorResponse{Error: "file too large or invalid form data"})
 			return
 		}
+		defer r.MultipartForm.RemoveAll()
 
 		file, header, err := r.FormFile("file")
 		if err != nil {
@@ -38,17 +70,17 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 			return
 		}
 		defer file.Close()
+		if header.Size > cfg.MaxUploadSize {
+			writeJSON(w, http.StatusRequestEntityTooLarge, model.ErrorResponse{Error: "file too large"})
+			return
+		}
 
 		// Get auth context
 		authCtx := middleware.MustGetAuthContext(r)
 
-		// orgSlug from form takes priority, then from auth context (JWT)
-		orgSlug := r.FormValue("orgSlug")
-		if orgSlug == "" {
-			orgSlug = authCtx.OrgSlug
-		}
-		if orgSlug == "" {
-			writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "orgSlug is required"})
+		orgSlug, status, reason := uploadFolder(authCtx, middleware.IsServiceCall(r), r.FormValue("orgSlug"))
+		if reason != "" {
+			writeJSON(w, status, model.ErrorResponse{Error: reason})
 			return
 		}
 
@@ -89,9 +121,25 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 		}
 
 		// Validate file type
-		if !processing.IsAllowedMimeType(mimeType) {
+		serviceText := ""
+		if middleware.IsServiceCall(r) {
+			named := strings.ToLower(strings.TrimSpace(strings.SplitN(header.Header.Get("Content-Type"), ";", 2)[0]))
+			serviceText = processing.ServiceTextType(mimeType, named)
+		}
+		if serviceText != "" {
+			mimeType = serviceText
+		} else if !processing.IsAllowedMimeType(mimeType) {
 			writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: fmt.Sprintf("file type %q is not allowed", mimeType)})
 			return
+		}
+
+		// A small file can unpack into a huge picture: its size in pixels is read from the header, before anything
+		// decodes it.
+		if processing.IsProcessableImageMimeType(mimeType) {
+			if err := proc.CheckPixels(data); err != nil {
+				writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "image dimensions are too large"})
+				return
+			}
 		}
 
 		// Generate object key
@@ -162,7 +210,7 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 
 		// Extract video metadata (dimensions, duration, codec via ffprobe)
 		if processing.IsVideoMimeType(mimeType) {
-			meta, err := processing.ExtractVideoMetadata(data)
+			meta, err := processing.ExtractVideoMetadata(r.Context(), data)
 			if err == nil {
 				record.Width = &meta.Width
 				record.Height = &meta.Height
@@ -225,7 +273,7 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 
 		// Generate video thumbnail (extract frame → resize → upload as WebP)
 		if generateVariants && processing.IsVideoMimeType(mimeType) {
-			frameData, err := processing.ExtractVideoThumbnail(data)
+			frameData, err := processing.ExtractVideoThumbnail(r.Context(), data)
 			if err != nil {
 				slog.Warn("video thumbnail extraction failed", "error", err)
 			} else {

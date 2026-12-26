@@ -8,7 +8,7 @@ import "net/http"
 // middleware take a bucket and an object key straight from the request (delete, presigned links, direct
 // download, variant tools), so a JWT holder — any staff member of any workspace — could otherwise reach
 // another workspace's files, or another bucket. The HubFlora app calls them only from its server, with the
-// service key; browsers only upload and crop.
+// service key; browsers only upload.
 func RequireAPIKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !IsServiceCall(r) {
