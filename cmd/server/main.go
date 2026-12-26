@@ -159,9 +159,13 @@ func main() {
 		r.Get("/job/{jobId}", handler.JobStatus(asynqInspector))
 
 		// New Phase 2 endpoints
-		r.Get("/list", handler.ListMedia(mediaRepo))
-		r.Post("/batch", handler.BatchGetMedia(mediaRepo, variantRepo))
+		// Service key only: these answer every file of a workspace, private ones
+		// included, and know nothing of the person's role. The app reads the
+		// library itself, behind its own permissions.
+		r.With(middleware.RequireAPIKey).Get("/list", handler.ListMedia(mediaRepo))
+		r.With(middleware.RequireAPIKey).Post("/batch", handler.BatchGetMedia(mediaRepo, variantRepo))
 		r.Route("/{id}", func(r chi.Router) {
+			r.Use(middleware.RequireAPIKey)
 			r.Get("/", handler.GetMedia(mediaRepo, variantRepo))
 			r.Patch("/", handler.UpdateMedia(mediaRepo))
 			r.Get("/variants", handler.GetMediaVariants(variantRepo))
