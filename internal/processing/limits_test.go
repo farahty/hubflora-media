@@ -2,9 +2,11 @@ package processing
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +47,30 @@ func TestServiceTextType(t *testing.T) {
 	}
 	if IsAllowedMimeType("text/csv") || IsAllowedMimeType("text/plain") {
 		t.Error("a person's upload may hold a text file")
+	}
+}
+
+func TestServiceOnlyTypeTakesFonts(t *testing.T) {
+	pad := strings.Repeat("\x00", 64)
+	for head, want := range map[string]string{
+		"wOF2":             "font/woff2",
+		"wOFF":             "font/woff",
+		"\x00\x01\x00\x00": "font/ttf",
+		"OTTO":             "font/otf",
+	} {
+		detected := http.DetectContentType([]byte(head + pad))
+		if got := ServiceOnlyType(detected, "text/csv"); got != want {
+			t.Errorf("%q: got %q, want %q", head, got, want)
+		}
+		if IsAllowedMimeType(detected) {
+			t.Errorf("a person's upload may hold %q", detected)
+		}
+	}
+	if got := ServiceOnlyType("application/octet-stream", "font/woff2"); got != "" {
+		t.Errorf("a file that is not a font passed as %q", got)
+	}
+	if got := ServiceOnlyType("text/plain", "text/csv"); got != "text/csv" {
+		t.Errorf("text files: got %q", got)
 	}
 }
 
