@@ -97,9 +97,11 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 		// Detect MIME type from content (magic bytes)
 		mimeType := http.DetectContentType(data)
 		// http.DetectContentType returns "application/octet-stream" for unrecognized formats
-		// (e.g. some WebP/AVIF). Trust the client Content-Type header in that case.
-		if mimeType == "application/octet-stream" && header.Header.Get("Content-Type") != "" {
-			mimeType = header.Header.Get("Content-Type")
+		// (e.g. some WebP/AVIF). Trust the client Content-Type header in that case, except for a font: every font we
+		// store is recognized by its first bytes.
+		if named := header.Header.Get("Content-Type"); mimeType == "application/octet-stream" && named != "" &&
+			!strings.HasPrefix(strings.ToLower(strings.TrimSpace(named)), "font/") {
+			mimeType = named
 		}
 		// Normalize: strip params (e.g. "text/plain; charset=utf-8" → "text/plain")
 		if idx := strings.Index(mimeType, ";"); idx > 0 {
@@ -121,13 +123,13 @@ func Upload(cfg *config.Config, s3 *storage.S3Client, proc *processing.Processor
 		}
 
 		// Validate file type
-		serviceText := ""
+		serviceType := ""
 		if middleware.IsServiceCall(r) {
 			named := strings.ToLower(strings.TrimSpace(strings.SplitN(header.Header.Get("Content-Type"), ";", 2)[0]))
-			serviceText = processing.ServiceTextType(mimeType, named)
+			serviceType = processing.ServiceOnlyType(mimeType, named)
 		}
-		if serviceText != "" {
-			mimeType = serviceText
+		if serviceType != "" {
+			mimeType = serviceType
 		} else if !processing.IsAllowedMimeType(mimeType) {
 			writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: fmt.Sprintf("file type %q is not allowed", mimeType)})
 			return

@@ -54,6 +54,24 @@ func ServiceTextType(detected, named string) string {
 	return detected
 }
 
+// ServiceFontTypes are the font files only the service key may store: an imported web page keeps its own fonts. The type
+// is the one read from the file's first bytes, never the one it is sent with.
+var ServiceFontTypes = map[string]bool{
+	"font/woff2": true,
+	"font/woff":  true,
+	"font/ttf":   true,
+	"font/otf":   true,
+}
+
+// ServiceOnlyType is the type a service upload is stored with when a person's upload could not hold it: a text file or
+// a font. Empty for everything else.
+func ServiceOnlyType(detected, named string) string {
+	if ServiceFontTypes[detected] {
+		return detected
+	}
+	return ServiceTextType(detected, named)
+}
+
 // IsAllowedMimeType checks if a MIME type is in the upload whitelist.
 func IsAllowedMimeType(mimeType string) bool {
 	return AllowedMimeTypes[mimeType]
